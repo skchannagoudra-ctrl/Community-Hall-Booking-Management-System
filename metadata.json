@@ -1,0 +1,6 @@
+{
+  "name": "Community Hall Booking & Management System",
+  "description": "Digital platform for managing community hall bookings, availability calendars, booking approvals, maintenance schedules, and utilization reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

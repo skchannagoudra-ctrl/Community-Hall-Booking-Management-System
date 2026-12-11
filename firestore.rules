@@ -1,0 +1,363 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'skchannagoudra@gmail.com'
+      );
+    }
+
+    // --- Validation Blueprints (Pillar 2) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'organization', 'role', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('organization' in data) || (data.organization is string && data.organization.size() <= 120))
+        && data.role in ['customer', 'admin']
+        && data.status in ['active', 'suspended']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateContact(data) {
+      return data.keys().hasAll(['email', 'phone', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'phone', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 24
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid) && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHall(data, hallId) {
+      return data.keys().hasAll([
+          'id', 'name', 'wing', 'capacity', 'dailyRate', 'hourlyRate',
+          'areaSqFt', 'description', 'facilities', 'imageUrl', 'status',
+          'openTime', 'closeTime', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'wing', 'capacity', 'dailyRate', 'hourlyRate',
+          'areaSqFt', 'description', 'facilities', 'imageUrl', 'status',
+          'openTime', 'closeTime', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == hallId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 90
+        && data.wing is string && data.wing.size() >= 2 && data.wing.size() <= 90
+        && data.capacity is int && data.capacity >= 1 && data.capacity <= 5000
+        && data.dailyRate is number && data.dailyRate >= 1 && data.dailyRate <= 100000
+        && data.hourlyRate is number && data.hourlyRate >= 1 && data.hourlyRate <= 25000
+        && data.areaSqFt is int && data.areaSqFt >= 50 && data.areaSqFt <= 200000
+        && data.description is string && data.description.size() <= 800
+        && data.facilities is list && data.facilities.size() <= 12
+        && (data.facilities.size() == 0 || (data.facilities[0] is string && data.facilities[0].size() <= 80))
+        && data.imageUrl is string && data.imageUrl.size() <= 300
+        && data.status in ['available', 'maintenance', 'retired']
+        && data.openTime is string && data.openTime.size() == 5 && data.openTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.closeTime is string && data.closeTime.size() == 5 && data.closeTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data, bookingId) {
+      return data.keys().hasAll([
+          'id', 'referenceCode', 'hallId', 'hallName', 'customerId',
+          'customerName', 'customerEmail', 'customerPhone', 'eventTitle',
+          'eventType', 'eventDate', 'startTime', 'endTime', 'guestCount',
+          'totalAmount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'referenceCode', 'hallId', 'hallName', 'customerId',
+          'customerName', 'customerEmail', 'customerPhone', 'organization',
+          'eventTitle', 'eventType', 'eventDate', 'startTime', 'endTime',
+          'guestCount', 'totalAmount', 'status', 'notes', 'adminNote',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == bookingId
+        && data.referenceCode is string && data.referenceCode.size() >= 4 && data.referenceCode.size() <= 32
+        && isValidId(data.hallId)
+        && data.hallName is string && data.hallName.size() >= 2 && data.hallName.size() <= 90
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80
+        && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 160
+        && data.customerPhone is string && data.customerPhone.size() >= 5 && data.customerPhone.size() <= 24
+        && (!('organization' in data) || (data.organization is string && data.organization.size() <= 120))
+        && data.eventTitle is string && data.eventTitle.size() >= 2 && data.eventTitle.size() <= 120
+        && data.eventType is string && data.eventType.size() >= 2 && data.eventType.size() <= 60
+        && data.eventDate is string && data.eventDate.size() == 10 && data.eventDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.guestCount is int && data.guestCount >= 1 && data.guestCount <= 5000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 250000
+        && data.status in ['Pending', 'Approved', 'Rejected', 'Cancelled']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 600))
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHallSlot(data, slotId) {
+      return data.keys().hasAll(['bookingId', 'hallId', 'eventDate', 'startTime', 'endTime', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['bookingId', 'hallId', 'eventDate', 'startTime', 'endTime', 'status', 'updatedAt'])
+        && isValidId(data.bookingId) && data.bookingId == slotId
+        && isValidId(data.hallId)
+        && data.eventDate is string && data.eventDate.size() == 10 && data.eventDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^([01]\\d|2[0-3]):[0-5]\\d$')
+        && data.status in ['Pending', 'Approved', 'Rejected', 'Cancelled']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaintenance(data, maintenanceId) {
+      return data.keys().hasAll([
+          'id', 'hallId', 'hallName', 'title', 'category',
+          'startDate', 'endDate', 'assignedTeam', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hallId', 'hallName', 'title', 'category',
+          'startDate', 'endDate', 'assignedTeam', 'notes', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == maintenanceId
+        && isValidId(data.hallId)
+        && data.hallName is string && data.hallName.size() >= 2 && data.hallName.size() <= 90
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.category in ['HVAC & Mechanical', 'Electrical & Lighting', 'Deep Cleaning', 'AV Calibration', 'Structural']
+        && data.startDate is string && data.startDate.size() == 10 && data.startDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.endDate is string && data.endDate.size() == 10 && data.endDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.assignedTeam is string && data.assignedTeam.size() >= 2 && data.assignedTeam.size() <= 80
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 600))
+        && data.status in ['Scheduled', 'In Progress', 'Completed', 'Cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users (PII isolated to /private subcollection)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && (incoming().role == 'customer' || isAdmin())
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'organization', 'updatedAt'])) ||
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+        allow create: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'contact'
+          && (isOwner(userId) || isAdmin())
+          && isValidPrivateContact(incoming())
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(userId)
+          && isValidId(docId)
+          && docId == 'contact'
+          && (isOwner(userId) || isAdmin())
+          && isValidPrivateContact(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt'])
+          && incoming().updatedAt == request.time;
+
+        allow delete: if false;
+      }
+    }
+
+    // 2. Admins Registry
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().createdAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+      allow update: if false;
+    }
+
+    // 3. Community Halls
+    match /halls/{hallId} {
+      allow get: if isValidId(hallId) && (isAdmin() || existing().status in ['available', 'maintenance']);
+      allow list: if isAdmin() || resource.data.status in ['available', 'maintenance'];
+
+      allow create: if isAdmin()
+        && isValidId(hallId)
+        && isValidHall(incoming(), hallId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(hallId)
+        && isValidHall(incoming(), hallId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'wing', 'capacity', 'dailyRate', 'hourlyRate', 'areaSqFt',
+          'description', 'facilities', 'imageUrl', 'status', 'openTime',
+          'closeTime', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 4. Bookings (Owner or Admin only; synced atomically with /hallSlots)
+    match /bookings/{bookingId} {
+      allow get: if isValidId(bookingId) && (isAdmin() || (isVerifiedUser() && existing().customerId == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.customerId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming(), bookingId)
+        && incoming().customerId == request.auth.uid
+        && incoming().status == 'Pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/halls/$(incoming().hallId))
+        && getAfter(/databases/$(database)/documents/hallSlots/$(bookingId)).data.hallId == incoming().hallId
+        && getAfter(/databases/$(database)/documents/hallSlots/$(bookingId)).data.status == incoming().status;
+
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming(), bookingId)
+        && incoming().id == existing().id
+        && incoming().customerId == existing().customerId
+        && incoming().hallId == existing().hallId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/hallSlots/$(bookingId)).data.status == incoming().status
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt'])) ||
+          (existing().customerId == request.auth.uid
+            && existing().status == 'Pending'
+            && incoming().status == 'Cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // 5. Hall Slots (PII-free availability projection)
+    match /hallSlots/{slotId} {
+      allow get: if isValidId(slotId) && (isAdmin() || existing().status in ['Pending', 'Approved']);
+      allow list: if isAdmin() || resource.data.status in ['Pending', 'Approved'];
+
+      allow create: if isVerifiedUser()
+        && isValidId(slotId)
+        && isValidHallSlot(incoming(), slotId)
+        && incoming().status == 'Pending'
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/bookings/$(slotId)).data.customerId == request.auth.uid;
+
+      allow update: if isVerifiedUser()
+        && isValidId(slotId)
+        && isValidHallSlot(incoming(), slotId)
+        && incoming().bookingId == existing().bookingId
+        && incoming().hallId == existing().hallId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && getAfter(/databases/$(database)/documents/bookings/$(slotId)).data.status == incoming().status
+        && (
+          isAdmin() ||
+          (existing().status == 'Pending'
+            && incoming().status == 'Cancelled'
+            && get(/databases/$(database)/documents/bookings/$(slotId)).data.customerId == request.auth.uid)
+        );
+
+      allow delete: if false;
+    }
+
+    // 6. Maintenance Schedules
+    match /maintenance/{maintenanceId} {
+      allow get: if isValidId(maintenanceId) && (isAdmin() || existing().status in ['Scheduled', 'In Progress']);
+      allow list: if isAdmin() || resource.data.status in ['Scheduled', 'In Progress'];
+
+      allow create: if isAdmin()
+        && isValidId(maintenanceId)
+        && isValidMaintenance(incoming(), maintenanceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/halls/$(incoming().hallId));
+
+      allow update: if isAdmin()
+        && isValidId(maintenanceId)
+        && isValidMaintenance(incoming(), maintenanceId)
+        && incoming().id == existing().id
+        && incoming().hallId == existing().hallId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']);
+
+      allow delete: if false;
+    }
+  }
+}
